@@ -1,4 +1,4 @@
-FROM ghcr.io/greboid/dockerfiles/golang as builder
+FROM git.mouse-lake.ts.net/containers/go:latest AS builder
 
 WORKDIR /app
 COPY . /app
