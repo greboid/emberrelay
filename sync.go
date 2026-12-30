@@ -23,8 +23,8 @@ const (
 // Markers are anchored to the start of the body so that text copied from
 // GitHub cannot be mistaken for one.
 var (
-	itemMarkerRe    = regexp.MustCompile(`\A<!-- emberrelay number=(\d+) state=(open|closed)(?: head=([0-9a-f]+))? -->`)
-	commentMarkerRe = regexp.MustCompile(`\A<!-- emberrelay comment=([a-z-]+\d+) -->`)
+	itemMarkerRe    = regexp.MustCompile(`\A<!-- emberrelay number=(\d+) state=(open|closed)(?: head=([0-9a-f]+))?(?: author=(\S+))?(?: closed-by=(\S+))? -->`)
+	commentMarkerRe = regexp.MustCompile(`\A<!-- emberrelay comment=([a-z-]+\d+)(?: author=\S+)? -->`)
 	inlineCodeRe    = regexp.MustCompile("`[^`]*`")
 	issueRefRe      = regexp.MustCompile(`(^|[\s(\[:,'"])#(\d+)\b`)
 	mentionRe       = regexp.MustCompile(`(^|[\s(\[:,'"])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)\b`)
@@ -32,16 +32,25 @@ var (
 )
 
 type marker struct {
-	Number int
-	State  string
-	Head   string
+	Number   int
+	State    string
+	Head     string
+	Author   string
+	ClosedBy string
 }
 
 func (m marker) String() string {
+	out := fmt.Sprintf("<!-- emberrelay number=%d state=%s", m.Number, m.State)
 	if m.Head != "" {
-		return fmt.Sprintf("<!-- emberrelay number=%d state=%s head=%s -->", m.Number, m.State, m.Head)
+		out += " head=" + m.Head
 	}
-	return fmt.Sprintf("<!-- emberrelay number=%d state=%s -->", m.Number, m.State)
+	if m.Author != "" {
+		out += " author=" + m.Author
+	}
+	if m.ClosedBy != "" {
+		out += " closed-by=" + m.ClosedBy
+	}
+	return out + " -->"
 }
 
 func parseMarker(body string) (marker, bool) {
@@ -53,7 +62,7 @@ func parseMarker(body string) (marker, bool) {
 	if err != nil {
 		return marker{}, false
 	}
-	return marker{Number: number, State: match[2], Head: match[3]}, true
+	return marker{Number: number, State: match[2], Head: match[3], Author: match[4], ClosedBy: match[5]}, true
 }
 
 func withMarker(body string, m marker) string {
@@ -112,8 +121,12 @@ func itemBody(m marker, item ghItem, github repoRef) string {
 }
 
 func commentBody(c ghComment, github repoRef) string {
-	return fmt.Sprintf("<!-- emberrelay comment=%s -->\n\n_[Comment](%s) by %s on %s._\n\n%s",
-		c.Key, c.URL, userLink(c.User), c.CreatedAt.Format("2006-01-02"), rewriteRefs(c.Text, github))
+	author := ""
+	if c.User != "" {
+		author = " author=" + c.User
+	}
+	return fmt.Sprintf("<!-- emberrelay comment=%s%s -->\n\n_[Comment](%s) by %s on %s._\n\n%s",
+		c.Key, author, c.URL, userLink(c.User), c.CreatedAt.Format("2006-01-02"), rewriteRefs(c.Text, github))
 }
 
 type pusher interface {
@@ -250,6 +263,8 @@ func (s *syncer) syncOpen(ctx context.Context, r mirroredRepo, item ghItem, item
 
 	next := t.marker
 	next.State = stateOpen
+	next.Author = item.User.Login
+	next.ClosedBy = ""
 	// Pushing to a merged or closed AGit pull request would create a new one.
 	if item.isPull() && t.issue.State == stateOpen && next.Head != item.Head.SHA {
 		if err := s.git.push(ctx, pushRequest{
@@ -289,14 +304,14 @@ func (s *syncer) syncOpen(ctx context.Context, r mirroredRepo, item ghItem, item
 func (s *syncer) create(ctx context.Context, r mirroredRepo, item ghItem) (tracked, error) {
 	title := rewriteTitle(item.Title)
 	if !item.isPull() {
-		m := marker{Number: item.Number, State: stateOpen}
+		m := marker{Number: item.Number, State: stateOpen, Author: item.User.Login}
 		issue, err := s.fj.createIssue(ctx, r.forgejo, title, itemBody(m, item, r.github))
 		return tracked{issue: issue, marker: m}, err
 	}
 
 	// The marker is set as the description so the pull request is tracked from
 	// creation, and the commit message is never used as its body.
-	m := marker{Number: item.Number, State: stateOpen, Head: item.Head.SHA}
+	m := marker{Number: item.Number, State: stateOpen, Head: item.Head.SHA, Author: item.User.Login}
 	if err := s.git.push(ctx, pushRequest{
 		GitHub:  r.github,
 		Forgejo: r.forgejo,
@@ -336,6 +351,10 @@ func (s *syncer) syncClosed(ctx context.Context, r mirroredRepo, t tracked) erro
 
 	next := t.marker
 	next.State = stateClosed
+	if !deleted {
+		next.Author = item.User.Login
+		next.ClosedBy = item.ClosedBy.Login
+	}
 	fields := map[string]string{"body": withMarker(t.issue.Body, next)}
 	if t.issue.State == stateOpen {
 		fields["state"] = stateClosed

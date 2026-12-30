@@ -37,8 +37,15 @@ func TestParseGitHubRemote(t *testing.T) {
 
 func TestMarkerOnlyParsedAtStart(t *testing.T) {
 	m := marker{Number: 3, State: stateOpen, Head: "abc123"}
-	if got, ok := parseMarker(m.String() + "\n\ntext"); !ok || got != m {
-		t.Errorf("parseMarker = %v, %v", got, ok)
+	for _, want := range []marker{
+		m,
+		{Number: 3, State: stateOpen},
+		{Number: 3, State: stateOpen, Author: "dependabot[bot]"},
+		{Number: 3, State: stateClosed, Head: "abc123", Author: "alice", ClosedBy: "bob"},
+	} {
+		if got, ok := parseMarker(want.String() + "\n\ntext"); !ok || got != want {
+			t.Errorf("parseMarker = %v, %v, want %v", got, ok, want)
+		}
 	}
 	if _, ok := parseMarker("text\n" + m.String()); ok {
 		t.Error("parsed a marker that was not at the start of the body")
@@ -297,7 +304,8 @@ func TestIssueCopiedOnceWithComments(t *testing.T) {
 	if !strings.Contains(issue.Body, "Fixes https://github.com/o/r/issues/1") {
 		t.Errorf("body = %q", issue.Body)
 	}
-	if got := fj.comments[issue.Number]; len(got) != 1 || strings.Contains(got[0].Body, " @bob") {
+	if got := fj.comments[issue.Number]; len(got) != 1 || strings.Contains(got[0].Body, " @bob") ||
+		!strings.HasPrefix(got[0].Body, "<!-- emberrelay comment=comment-11 author=bob -->") {
 		t.Errorf("comments = %+v", got)
 	}
 }
@@ -317,6 +325,9 @@ func TestPullCreatedThenHeadUpdated(t *testing.T) {
 	}
 	if len(p.requests) != 1 {
 		t.Fatalf("got %d pushes", len(p.requests))
+	}
+	if m, _ := parseMarker(p.requests[0].Options["description"]); m.Author != "alice" {
+		t.Errorf("author when created = %q", m.Author)
 	}
 	// PENDING review skipped, APPROVED and inline comment copied.
 	if got := len(fj.comments[issue.Number]); got != 2 {
@@ -369,12 +380,13 @@ func TestCloseAndReopen(t *testing.T) {
 
 	closed := ghIssueJSON(5, "Bug")
 	closed["state"] = stateClosed
+	closed["closed_by"] = map[string]any{"login": "bob"}
 	gh.single[5] = closed
 	gh.issues = nil
 	if err := s.syncRepo(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := parseMarker(issue.Body); issue.State != stateClosed || m.State != stateClosed {
+	if m, _ := parseMarker(issue.Body); issue.State != stateClosed || m.State != stateClosed || m.Author != "alice" || m.ClosedBy != "bob" {
 		t.Fatalf("state = %s, marker = %v", issue.State, m)
 	}
 
@@ -382,7 +394,7 @@ func TestCloseAndReopen(t *testing.T) {
 	if err := s.syncRepo(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := parseMarker(issue.Body); issue.State != stateOpen || m.State != stateOpen {
+	if m, _ := parseMarker(issue.Body); issue.State != stateOpen || m.State != stateOpen || m.ClosedBy != "" {
 		t.Fatalf("state = %s, marker = %v", issue.State, m)
 	}
 }

@@ -31,6 +31,7 @@ type ghItem struct {
 	State       string    `json:"state"`
 	HTMLURL     string    `json:"html_url"`
 	User        ghUser    `json:"user"`
+	ClosedBy    ghUser    `json:"closed_by"`
 	CreatedAt   time.Time `json:"created_at"`
 	PullRequest *struct{} `json:"pull_request"`
 	Head        struct {

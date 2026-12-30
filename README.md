@@ -17,7 +17,8 @@ user that has a push mirror to github.com.
 - Title and body edits on GitHub are not copied.
 
 Progress is stored in an HTML comment on the first line of each copied item and
-comment, so no volume is needed. Removing that comment causes a duplicate copy.
+comment, so no volume is needed. It also names the GitHub user who opened, closed
+or commented, for use by webhook receivers. Removing that comment causes a duplicate copy.
 
 ## Configuration
 
