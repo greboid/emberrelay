@@ -6,6 +6,9 @@ sent back to GitHub is closing an issue and linking the commit that closed it.
 Each poll covers every non-archived repository owned by the Forgejo token's
 user that has a push mirror to github.com.
 
+If a poll fails it is retried after 30 seconds, doubling up to the poll interval.
+Rate limited polls wait for the full interval.
+
 - Items open on GitHub are copied. Items already closed when first seen are not.
 - Pull requests are pushed to Forgejo with the AGit flow (`refs/for/<base>/gh-<n>`),
   so they are mergeable and create no branch. New GitHub commits update them.

@@ -15,6 +15,8 @@ import (
 	"github.com/csmith/slogflags"
 )
 
+const minRetryDelay = 30 * time.Second
+
 var (
 	githubToken  = flag.String("github-token", "", "GitHub API token")
 	forgejoToken = flag.String("forgejo-token", "", "Forgejo API token")
@@ -56,16 +58,33 @@ func main() {
 		log: logger,
 	}
 
-	ticker := time.NewTicker(*pollInterval)
-	defer ticker.Stop()
+	var retry time.Duration
 	for {
-		if err := s.poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("poll failed", "error", err)
+		err := s.poll(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		retry = nextRetry(retry, *pollInterval, err)
+		wait := *pollInterval
+		if err != nil {
+			if retry > 0 {
+				wait = retry
+			}
+			logger.Error("poll failed", "error", err, "retry_in", wait)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-time.After(wait):
 		}
 	}
+}
+
+// nextRetry returns the delay before retrying a failed poll, or 0 if the next
+// poll should wait for the normal interval.
+func nextRetry(previous, interval time.Duration, err error) time.Duration {
+	if err == nil || errors.Is(err, errRateLimited) {
+		return 0
+	}
+	return min(max(previous*2, minRetryDelay), interval)
 }
